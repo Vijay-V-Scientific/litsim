@@ -27,6 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 viewer = ["viser>=1.0"]
+serial = ["pyserial>=3.5"]   # for talking to a real board (litsim.hardware.SerialBridge)
 dev = ["pytest>=7"]
 
 [project.scripts]

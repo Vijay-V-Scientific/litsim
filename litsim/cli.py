@@ -17,6 +17,7 @@ def _cmd_info(_args) -> int:
     print("Run a task:   litsim run cartpole-swingup --seed 0")
     print("Benchmark :   litsim bench")
     print("Watch it  :   litsim demo arm-reach --port 8080")
+    print("Sim-to-real:   litsim sim2real   (bridge + domain randomisation demo)")
     return 0
 
 
@@ -64,6 +65,13 @@ def _cmd_demo(args) -> int:
     return 0
 
 
+def _cmd_sim2real(args) -> int:
+    from .sim2real import run_demo
+    r = run_demo(seeds=args.worlds)
+    ok = r["effects_all_hold"] and r["random_wins"] == r["random_total"]
+    return 0 if ok else 1
+
+
 def _make(task: str, seed: int):
     if task in __import__("litsim").TASKS:
         from .tasks import make
@@ -83,6 +91,9 @@ def main(argv=None) -> int:
     d.add_argument("task"); d.add_argument("--seed", type=int, default=0)
     d.add_argument("--port", type=int, default=8080); d.add_argument("--seconds", type=float, default=0)
     d.set_defaults(func=_cmd_demo)
+    s = sub.add_parser("sim2real", help="the worked sim-to-real example (bridge + domain randomisation)")
+    s.add_argument("--worlds", type=int, default=20, help="randomised worlds to try")
+    s.set_defaults(func=_cmd_sim2real)
     args = p.parse_args(argv)
     return args.func(args)
 

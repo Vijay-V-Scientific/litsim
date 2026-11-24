@@ -24,6 +24,13 @@ from . import planners
 from . import tasks
 from .tasks import Task, CartpoleSwingUp, ArmReach, TASKS, CONTROLLERS, make
 from .planners import SwingupILQR
+from . import hardware
+from . import domain
+from . import sim2real
+from .hardware import (HardwareBridge, LoopbackBridge, SerialBridge,
+                       RealWorldEffects)
+from .domain import Randomizer, random_world
+from .sim2real import design_balance_gain, balance_episode
 
 
 def __getattr__(name: str):
@@ -40,5 +47,9 @@ __all__ = [
     "robots", "control", "planners", "tasks",
     "Task", "CartpoleSwingUp", "ArmReach", "TASKS", "CONTROLLERS", "make",
     "SwingupILQR", "Viewer",
+    "hardware", "domain", "sim2real",
+    "HardwareBridge", "LoopbackBridge", "SerialBridge", "RealWorldEffects",
+    "Randomizer", "random_world",
+    "design_balance_gain", "balance_episode",
     "__version__",
 ]
