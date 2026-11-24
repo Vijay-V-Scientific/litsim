@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "litsim"
+version = "0.1.0"
+description = "LitSim - a light MuJoCo simulation, control and task layer for robotics research."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "V-Scientific", email = "vijay.v.scientific@gmail.com" }]
+keywords = ["robotics", "simulation", "mujoco", "control", "reinforcement-learning", "lqr", "ilqr"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Intended Audience :: Science/Research",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "License :: OSI Approved :: MIT License",
+]
+# The whole point of LitSim is to be light: three scientific dependencies,
+# the same ones a robotics MSc student already has.
+dependencies = [
+  "mujoco>=3.1",
+  "numpy>=1.24",
+  "scipy>=1.10",
+]
+
+[project.optional-dependencies]
+viewer = ["viser>=1.0"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+litsim = "litsim.cli:main"
+
+[project.urls]
+Homepage = "https://vijay-v-scientific.com"
+
+[tool.setuptools]
+packages = ["litsim"]
