@@ -9,3 +9,7 @@ dist/
 *.egg-info/
 .pytest_cache/
 /tmp/
+
+# generated example artefacts (re-runnable, not source)
+map_odometry.pgm
+map_localised.pgm
