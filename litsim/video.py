@@ -17,7 +17,7 @@ Camera: either the worldbody camera in the model, or a generated camera that
 tracks a body (the robot) so it stays framed as it moves.
 """
 from __future__ import annotations
-import os, subprocess, numpy as np
+import os, math, subprocess, numpy as np
 
 try:
     import mujoco
@@ -76,9 +76,41 @@ def apply_display(model):
 
 
 # --- recording-------------
+def autoframe(model, data, *, margin=1.3, min_radius=0.25):
+    """Camera framing that fits the robot, whatever it is (a 30 cm gripper or a
+    2 m biped) — so one renderer serves the whole Menagerie catalogue instead of
+    a hand-tuned camera per robot. Uses MuJoCo's own per-geom bounding sphere
+    (data.geom_xpos + model.geom_rbound), which already accounts for mesh extent;
+    floor planes and worldbody-attached geoms are skipped so they don't dwarf the
+    robot. The fit uses the *vertical* field of view, the narrowest of the two,
+    so nothing is clipped horizontally either. Returns (lookat_xyz, distance).
+    Best-effort: falls back to a safe default on any failure."""
+    try:
+        mujoco.mj_forward(model, data)
+        cs, rs = [], []
+        for g in range(model.ngeom):
+            if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_PLANE:
+                continue
+            if model.geom_bodyid[g] == 0:            # attached to worldbody/floor
+                continue
+            cs.append(data.geom_xpos[g]); rs.append(model.geom_rbound[g])
+        if not cs:
+            return np.zeros(3), 1.2
+        cs = np.array(cs, float); rs = np.array(rs, float)
+        centre = (cs.min(0) + cs.max(0)) / 2.0
+        # enclosing sphere: centre to each geom's centre, plus that geom's radius
+        radius = float(np.max(np.linalg.norm(cs - centre, axis=1) + rs))
+        radius = max(radius, min_radius)
+        fov = math.radians(float(model.vis.global_.fovy))
+        distance = (radius / math.sin(fov / 2.0)) * margin
+        return centre, distance
+    except Exception:
+        return np.zeros(3), 1.2
+
+
 def record(scene, actions=None, *, out="demo.mp4", fps=24, width=640, height=480,
            stride=1, camera=None, track_body=None, distance=1.3, elevation=-22.0,
-           azimuth=50.0, gif=None, max_frames=None, steps=None):
+           azimuth=50.0, gif=None, max_frames=None, steps=None, auto_frame=False):
     """Step `scene`, capturing a frame every `stride` physics steps into MP4.
 
     scene   : a litsim.core.Scene (uses .model/.data/.step)
@@ -94,12 +126,24 @@ def record(scene, actions=None, *, out="demo.mp4", fps=24, width=640, height=480
 
     rend = mujoco.Renderer(m, height=height, width=width)
     cam = mujoco.MjvCamera()
-    cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
-    if track_body is not None:
-        bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, track_body)
-        cam.trackbodyid = bid
+    if auto_frame:
+        # mjCAMERA_FREE is MuJoCo's orbit/observer camera: it looks at whatever
+        # lookat you set and orbits by distance/elevation/azimuth, ignoring
+        # trackbodyid. (mjCAMERA_TRACKING demands a valid body id and overwrites
+        # lookat to follow it; mjCAMERA_FIXED demands a fixedcamid and ignores
+        # lookat.) So FREE + our fitted centre frames robots of any size from one
+        # renderer. See autoframe().
+        centre, distance = autoframe(m, d)
+        cam.type = mujoco.mjtCamera.mjCAMERA_FREE
+        cam.trackbodyid = -1
+        cam.lookat[:] = centre
     else:
-        cam.trackbodyid = 0                     # world
+        cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+        if track_body is not None:
+            bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, track_body)
+            cam.trackbodyid = bid
+        else:
+            cam.trackbodyid = 0                 # world
     cam.distance, cam.elevation, cam.azimuth = distance, elevation, azimuth
 
     dt = m.opt.timestep
