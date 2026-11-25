@@ -1,0 +1,10 @@
+# Optional LitSim extras.
+#   pip install -r requirements-optional.txt
+
+# Faithful real-robot models from Google DeepMind's MuJoCo Menagerie
+# (UR5e, UR10e, Franka, KUKA iiwa, xArm, Kinova, Unitree, Spot, Cassie ...).
+# Permissively licensed (Apache-2.0 / BSD-3 / MIT); see each model's LICENSE.
+mujoco-menagerie>=2026.11.3
+
+# Browser viewer (LitSim's `demo` command). Optional: the engine never needs it.
+viser>=0.2

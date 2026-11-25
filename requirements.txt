@@ -1,0 +1,8 @@
+# LitSim runtime dependencies (the engine itself). Install: pip install -r requirements.txt
+# Python 3.10+ recommended.
+mujoco>=4.0.1
+numpy>=2.0
+scipy>=1.13
+
+# Faithful real-robot models (UR5e, Franka, xArm, Unitree, Spot ...) are OPTIONAL:
+# install requirements-optional.txt to load them via Google DeepMind's MuJoCo Menagerie.
