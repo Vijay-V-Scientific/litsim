@@ -152,3 +152,132 @@ class SwingupILQR:
         self.last_cost = float(plan["cost"])
         self.last_pred_off = abs(float(((float(plan["xs"][-1][1])
             + math.pi) % (2 * math.pi)) - math.pi))
+
+
+class JointSpaceRRT:
+    """Rapidly-exploring Random Tree in joint space for a robot arm.
+
+    LitSim solved swing-up with iLQR (an optimal-control planner over the
+    continuous state). That is the right tool for a *dynamic* goal (get the
+    pole up), but wrong for the manipulator question "reach over there without
+    poking the workpiece": there the objective is a collision-free *geometric*
+    path through C-space, and sampling-based planning wins because it needs no
+    differentiable cost and dodges obstacles by construction, not by a penalty
+    that can be traded away.
+
+    You hand it joint limits and a collision predicate `collide(q) -> bool`;
+    the geometry of the robot and its workspace is hidden behind that one
+    function (see SceneCollision below for the MuJoCo-backed one). Kept apart
+    from the dynamics so the planner is testable with a trivial predicate and
+    reusable for any arm, not just the one in core.ARM.
+    """
+
+    def __init__(self, bounds, collide, step: float = 0.25,
+                 goal_bias: float = 0.1, max_iter: int = 4000,
+                 seg_samples: int = 5, seed: int = 0):
+        self.bounds = np.asarray(bounds, float)          # (ndof, 2)
+        self.collide = collide
+        self.step = float(step)
+        self.goal_bias = float(goal_bias)
+        self.max_iter = int(max_iter)
+        self.seg_samples = int(seg_samples)
+        self.rng = np.random.default_rng(seed)
+        self.tree: list[np.ndarray] = []
+        self.parents: list[int] = []
+
+    def _free(self, q) -> bool:
+        return not self.collide(q)
+
+    def _nearest(self, q) -> int:
+        if not self.tree:
+            return -1
+        d = [float(np.linalg.norm(n - q)) for n in self.tree]
+        return int(np.argmin(d))
+
+    def _steer(self, a, b):
+        v = b - a
+        dist = float(np.linalg.norm(v))
+        if dist <= self.step:
+            return b.copy()
+        return a + v * (self.step / dist)
+
+    def _edge_free(self, a, b) -> bool:
+        """Reject the whole segment if any sample along it is in collision —
+        not just the endpoints, so a thin obstacle between them is caught."""
+        for t in np.linspace(0.0, 1.0, self.seg_samples):
+            if self.collide(a + (b - a) * t):
+                return False
+        return True
+
+    def plan(self, q_start, q_goal):
+        """Return an (n, ndof) array of joint configurations from start to
+        goal, or None if no path was found within max_iter."""
+        q_start = np.asarray(q_start, float)
+        q_goal = np.asarray(q_goal, float)
+        if not (self._free(q_start) and self._free(q_goal)):
+            return None
+        self.tree, self.parents = [q_start], [-1]
+        for _ in range(self.max_iter):
+            target = q_goal if self.rng.random() < self.goal_bias else \
+                np.array([self.rng.uniform(lo, hi) for lo, hi in self.bounds])
+            ai = self._nearest(target)
+            q_new = self._steer(self.tree[ai], target)
+            if not self._edge_free(self.tree[ai], q_new):
+                continue
+            if float(np.linalg.norm(q_new - q_goal)) < self.step and \
+                    self._edge_free(q_new, q_goal):
+                self.tree.append(q_new)
+                self.parents.append(ai)
+                goal_parent = len(self.tree) - 1        # index of q_new
+                self.tree.append(q_goal.copy())
+                self.parents.append(goal_parent)
+                return self._extract(len(self.tree) - 1)
+            self.tree.append(q_new)
+            self.parents.append(ai)
+        return None
+
+    def _extract(self, gid: int) -> np.ndarray:
+        path = []
+        cur = gid
+        while cur != -1:
+            path.append(self.tree[cur])
+            cur = self.parents[cur]
+        return np.array(path[::-1])
+
+
+class SceneCollision:
+    """Collision predicate for JointSpaceRRT backed by a real MuJoCo Scene.
+
+    Checks the arm's actual skeleton — the chain of body origins plus the end
+    effector site — against a list of axis-aligned boxes ((min,max) world
+    tuples), inflated by `margin` for the link radius. This is the honest part
+    of the planner: it moves the MuJoCo model to q and reads where the links
+    genuinely are, so the plan it produces is collision-free in the same model
+    the controller will later execute, not in an abstract schematic.
+    """
+
+    def __init__(self, scene, boxes, chain=("link1", "link2", "link3"),
+                 site: str = "ee", margin: float = 0.03, samples: int = 6):
+        self.scene = scene
+        self.boxes = [tuple(np.asarray(b) for b in bb) for bb in boxes]
+        m = scene.model
+        self.body_ids = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)
+                         for n in chain]
+        self.site_id = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, site)
+        self.margin = float(margin)
+        self.samples = int(samples)
+
+    def __call__(self, q) -> bool:
+        d = self.scene.data
+        d.qpos[: len(q)] = q
+        mujoco.mj_forward(self.scene.model, d)
+        pts = [d.xpos[b] for b in self.body_ids]
+        pts.append(d.site_xpos[self.site_id])
+        seg = np.concatenate([np.linspace(pts[k], pts[k + 1], self.samples)
+                              for k in range(len(pts) - 1)])
+        for lo, hi in self.boxes:
+            inside = np.all(seg >= lo - self.margin, 1) & \
+                np.all(seg <= hi + self.margin, 1)
+            if inside.any():
+                return True
+        return False
