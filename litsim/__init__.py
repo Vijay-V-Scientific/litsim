@@ -19,6 +19,7 @@ __version__ = "0.1.0"
 
 from .core import Scene, CARTPOLE, ARM, bench, rss_mib
 from . import robots
+from . import furniture
 from . import control
 from . import planners
 from . import tasks
@@ -44,7 +45,7 @@ def __getattr__(name: str):
 
 __all__ = [
     "Scene", "CARTPOLE", "ARM", "bench", "rss_mib",
-    "robots", "control", "planners", "tasks",
+    "robots", "furniture", "control", "planners", "tasks",
     "Task", "CartpoleSwingUp", "ArmReach", "TASKS", "CONTROLLERS", "make",
     "SwingupILQR", "Viewer",
     "hardware", "domain", "sim2real",
