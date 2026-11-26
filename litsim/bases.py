@@ -206,33 +206,42 @@ class RotorMixer:
         if rotor_index is None:
             rotor_index = np.arange(model.nu)
         self.ci = np.asarray(rotor_index, int)
-        gear = model.actuator_gear[self.ci, :]           # (n, 6): F_xyz, T_xyz
-        # each rotor: z-lift (gear z), yaw reaction (gear yaw = index 5)
-        self.lift = gear[:, 2].copy()
-        self.yaw = gear[:, 5].copy()
-        # a rotor at site p tilts the net force: assume cross arm = rotor offset.
-        # For a symmetric quad we only need the lift sign and yaw sign; the mixer
-        # uses +-armx/+army gains directly so the model's arm length is folded in.
-        lo = model.actuator_ctrlrange[self.ci, 0].copy()
-        hi = model.actuator_ctrlrange[self.ci, 1].copy()
-        self.lo, self.hi = lo, hi
         self.n = len(self.ci)
+        gear = model.actuator_gear[self.ci, :]          # (n, 6): body F_xyz, T_xyz
+        # Each rotor applies, per unit command, a body-frame force gear[:3] at
+        # its site offset r, plus a pure reaction torque gear[3:6]. The wrench it
+        # contributes to the free base (about the body origin) is therefore
+        #     linear = gear[:3],     torque = r x gear[:3] + gear[3:6].
+        # We read r off the model -- never a hard-coded rotor layout.
+        r = np.zeros((self.n, 3))
+        for k, i in enumerate(self.ci):
+            if model.actuator_trntype[i] == mujoco.mjtTrn.mjTRN_SITE:
+                sid = int(model.actuator_trnid[i, 0])
+                b = int(model.site_bodyid[sid])
+                # at the design (identity base) pose world axes == body axes, so
+                # the site offset from the parent body is its world position
+                # minus the body origin.
+                r[k] = model.site_pos[sid] - model.body_pos[b]
+        torque = np.cross(r, gear[:, :3]) + gear[:, 3:6]
+        self.lift = gear[:, 2].copy()                    # body-z lift per unit
+        # Allocation matrix A (4, n): rows = [Fz, tx, ty, tz]; column k is the
+        # body wrench one unit of rotor k produces. The mixer is a (pseudo)
+        # inverse of this, so the commanded torques are in real newton-metres
+        # and the arm lengths / yaw reactions are folded in by construction --
+        # not guessed from an index pattern (a guessed layout gives pitch with
+        # the wrong sign on a real X-frame, the classic "flips on throttle" bug).
+        self.A = np.stack([gear[:, 2], torque[:, 0], torque[:, 1], torque[:, 2]])
+        self.Ainv = np.linalg.pinv(self.A)               # (n, 4)
+        self.lo = model.actuator_ctrlrange[self.ci, 0].copy()
+        self.hi = model.actuator_ctrlrange[self.ci, 1].copy()
 
-    def forces(self, thrust, roll=0.0, pitch=0.0, yaw=0.0, armx=1.0, army=1.0):
-        """thrust = total lift (N, usually the robot weight); roll/pitch/yaw are
-        the body torque commands. Returns the per-rotor force vector."""
-        # distribute: +roll loads rotors on one axis, +pitch the other, using the
-        # alternating yaw signs to break the symmetry correctly
-        sx = np.ones(self.n)
-        sy = np.ones(self.n)
-        # split rotors into two pairs (front/back, left/right) by index order,
-        # as the standard X/+ quad convention pairs them
-        half = self.n // 2
-        sx = np.tile(np.concatenate([[-1.0] * half, [1.0] * half]), 1)
-        sy = np.array([1.0 if (i % 4) in (0, 3) else -1.0 for i in range(self.n)])
-        base = np.full(self.n, float(thrust) / self.n)
-        f = (base + armx * roll * sx * 0.5 + army * pitch * sy * 0.5
-             + self.yaw * yaw * 0.5)
+    def forces(self, lift, roll=0.0, pitch=0.0, yaw=0.0):
+        """lift = total body-z thrust (N, usually the robot weight); roll/pitch/
+        yaw are body torque commands (Nm). Returns the per-rotor force vector,
+        clipped to each motor's real ctrlrange so a saturated rotor is honest
+        (this is where a quad cannot climb because it lacks thrust authority)."""
+        f = self.Ainv @ np.array([float(lift), float(roll), float(pitch),
+ float(yaw)])
         return np.clip(f, self.lo, self.hi)
 
     def command(self, forces, u_rest=None):

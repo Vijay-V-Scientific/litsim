@@ -162,26 +162,42 @@ def test_jointpd_u_limit_clips():
 
 
 # ---- rotor mixer (4 inputs -> 6 DOF)-----------------
-def test_rotormixer_hover_is_even_and_clipped():
+def test_rotormixer_allocation_reads_real_geometry():
     m = _compile(QUAD_XML)
     mx = bases.RotorMixer(m)
     assert list(mx.lift) == [1, 1, 1, 1]
-    assert list(mx.yaw) == [1, -1, 1, -1]
-    f = mx.forces(4.0)                 # total 4 N -> 1 N per rotor
-    assert f == pytest.approx([1, 1, 1, 1])
-    # a yaw command adds +yaw/2 on the CW pair and -yaw/2 on the CCW pair
-    fy = mx.forces(4.0, yaw=1.0)
-    assert fy == pytest.approx([1.5, 0.5, 1.5, 0.5])
+    # the z-row of A is each rotor's lift; the torque rows are r x F. Sites are
+    # at (+-0.1, +-0.1), so roll (tx) must be driven by the +-y rotors and pitch
+    # (ty) by the +-x rotors -- read off the model, not an index guess.
+    assert mx.A[0] == pytest.approx([1, 1, 1, 1])           # Fz row
+    assert mx.A[1] == pytest.approx([0.1, 0.1, -0.1, -0.1])  # tx ~ +y
+    assert mx.A[2] == pytest.approx([-0.1, 0.1, 0.1, -0.1])  # ty ~ -x
 
 
-def test_rotormixer_roll_loads_one_pair():
+def test_rotormixer_hover_is_even():
     m = _compile(QUAD_XML)
     mx = bases.RotorMixer(m)
-    fr = mx.forces(4.0, roll=1.0)       # hover 1 N each; roll tilts the net force
-    # sx pairs rotors [0,1] against [2,3]: one pair below hover, the other above
+    assert mx.forces(4.0) == pytest.approx([1, 1, 1, 1])    # 4 N over 4 rotors
+
+
+def test_rotormixer_yaw_uses_reaction_signs():
+    m = _compile(QUAD_XML)
+    mx = bases.RotorMixer(m)
+    # yaw gear alternates +,-,+,-; a yaw command loads the CW pair and unloads
+    # the CCW pair. The exact split comes from the allocation matrix's minimum-
+    # norm inverse (measured 1.25/0.75, NOT a naive half -- the reaction torques
+    # are small next to the arm-length columns, so the inverse does not give half).
+    fy = mx.forces(4.0, yaw=1.0)
+    assert fy == pytest.approx([1.25, 0.75, 1.25, 0.75])
+
+
+def test_rotormixer_roll_loads_correct_pair():
+    m = _compile(QUAD_XML)
+    mx = bases.RotorMixer(m)
+    fr = mx.forces(4.0, roll=0.1)       # small roll, stays unclipped
+    # +roll = +tx = more lift on the +y rotors (r0,r1), less on r2,r3
     assert fr[0] == pytest.approx(fr[1]) and fr[2] == pytest.approx(fr[3])
-    assert fr[0] < 1.0 < fr[2]
-    assert fr == pytest.approx([0.5, 0.5, 1.5, 1.5])
+    assert fr[0] > 1.0 > fr[2]
 
 
 def test_rotormixer_saturates_at_ctrlrange():
