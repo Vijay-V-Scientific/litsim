@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .core import Scene
+from .bases import find_free_joint, quat_normalize
 
 
 # ---- the wire protocol (mirrored exactly by firmware/litsim_serial.ino) -----
@@ -96,6 +97,13 @@ class LoopbackBridge(HardwareBridge):
         self._cmd_buf = [np.zeros(nu) for _ in range(self._delay_cmd + 1)]
         self._applied = np.zeros(nu)            # what the motor last produced
         nq, nv = int(scene.model.nq), int(scene.model.nv)
+        # A floating base stores its attitude as a unit quaternion (qpos
+        # [qa+3:qa+7]). Sensor noise/bias must not be smeared straight across it,
+        # or the reading stops being an orientation: the bridge finds that slice
+        # and renormalises it after perturbing. Fixed-base models (nq == nv, the
+        # arms and cartpole) have no free joint and keep the old behaviour.
+        fq = find_free_joint(scene.model)
+        self._quat = None if fq is None else slice(fq[0] + 3, fq[0] + 7)
         self._obs_buf = [(scene.joint_positions(), scene.joint_velocities())
                          for _ in range(self._delay_obs + 1)]
 
@@ -122,6 +130,8 @@ class LoopbackBridge(HardwareBridge):
             s = s + self.rng.normal(0.0, self.e.noise_std, s.shape)
         if self.e.bias:
             s = s + self.e.bias
+        if self._quat is not None:
+            s[self._quat] = quat_normalize(s[self._quat])
         return s[:len(q)].copy(), s[len(q):].copy()
 
     def close(self) -> None:
