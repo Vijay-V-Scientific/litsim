@@ -126,12 +126,14 @@ class Controller:
     from the encoder reading, compute where the EE is, then bias the setpoint
     by the damped-least-squares joint step that closes the Cartesian gap."""
     def __init__(self, nominal, targets, cartesian, closed,
-                 gain=6.0, lam=0.1, limit=0.6, ki=10.0, iwind=0.05, integ_gate=0.05):
+                 gain=6.0, lam=0.1, limit=0.6, ki=10.0, iwind=0.05, integ_gate=0.05,
+                 kd=0.2):
         self.nominal, self.targets, self.cartesian = nominal, targets, cartesian
         self.closed = closed
         self.gain, self.lam, self.limit = gain, lam, limit
         self.ki, self.iwind = ki, iwind
         self.integ_gate = integ_gate          # only integrate within this of target
+        self.kd = kd                          # velocity-damping gain (PD term)
         self.scratch = mujoco.MjData(nominal)   # the controller's beliefs live here
         self._integ = np.zeros(3)               # time-integrated position error (m.s)
         self._dt = 1e-3
@@ -141,11 +143,18 @@ class Controller:
         self._integ[:] = 0.0
         self._dt = float(dt)
 
-    def command(self, i, q):
+    def command(self, i, q, v=None):
         if not self.closed:
             return self.targets[i]
         J, pos = jacobian_site(self.nominal, self.scratch, q, EE)
         err = self.cartesian[i] - pos
+        # PD damping: subtract measured joint velocity from the commanded correction.
+        # The stiff position servo actively brakes against v, which is exactly the
+        # momentum that carried the pure-P arm past the target. v is the (noisy)
+        # encoder velocity in rad/s; kd is the damping weight in seconds. With
+        # kd=0 this is the original proportional-only law (unchanged); kd>0 turns
+        # it into a PD controller whose damping ratio we tune in diagnose_overshoot.
+        damp = self.kd * (v if v is not None else 0.0)
         # Integral term kills the constant gravity droop that open-loop and
         # pure-proportional both leave behind. It integrates real time (the
         # bridge runs at 1 kHz), and the anti-windup clamp bounds it so a long
@@ -160,7 +169,8 @@ class Controller:
             self._integ = np.clip(self._integ + err * self._dt, -self.iwind, self.iwind)
         corr = err + self.ki * self._integ
         dq = J.T @ np.linalg.solve(J @ J.T + self.lam * np.eye(3), corr)
-        return self.targets[i] + np.clip(self.gain * dq, -self.limit, self.limit)
+        offset = self.gain * dq - damp
+        return self.targets[i] + np.clip(offset, -self.limit, self.limit)
 
 
 def measure(bridge, ctrl):
@@ -170,8 +180,8 @@ def measure(bridge, ctrl):
     for i in range(len(ctrl.targets)):
         ctrl.reset(dt)                 # fresh integral for each waypoint
         for _ in range(settle):
-            q, _v = bridge.read_state()
-            bridge.send_command(ctrl.command(i, q))
+            q, v = bridge.read_state()
+            bridge.send_command(ctrl.command(i, q, v))
             bridge.step()
         errs[i] = float(np.linalg.norm(bridge.scene.site_pos(EE) - ctrl.cartesian[i]))
     return errs

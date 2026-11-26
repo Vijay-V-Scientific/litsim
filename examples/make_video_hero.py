@@ -173,8 +173,8 @@ def main():
             unchanged = 0
             for k in range(settle):
                 for br, ctrl in ((b_o, c_o), (b_c, c_c)):
-                    q, _v = br.read_state()
-                    br.send_command(ctrl.command(i, q))
+                    q, v = br.read_state()
+                    br.send_command(ctrl.command(i, q, v))
                     br.step()
                 if k % STRIDE:
                     continue
